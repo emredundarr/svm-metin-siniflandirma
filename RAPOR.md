@@ -17,6 +17,14 @@ karşılaştırılmıştır: sınıflandırma başarımı, eğitim/test süresi 
 
 ## 2. Teorik arka plan
 
+**Problem tanımı.** X doküman uzayı, C = {c₁, …, c_J} önceden tanımlı sınıflar kümesidir. Bu projede
+J = 7'dir: siyaset, dünya, ekonomi, kültür, sağlık, spor, teknoloji. Etiketli eğitim kümesi
+D = {(d₁, c₁), …, (d_N, c_N)} kullanılarak denetimli öğrenme ile bir sınıflandırıcı
+**γ : X → C** öğrenilir. Bu sınıflandırıcı, yeni bir dokümanı tek bir sınıfa eşler.
+
+Her doküman d, TF-IDF ile M boyutlu bir vektöre (x ∈ ℝᴹ) dönüştürülür. Sınıflandırıcı bu vektör
+üzerinde çalışır. Bu projede N = 3430 eğitim dokümanı vardır ve M ≈ 44,9 bin terimdir.
+
 **Maksimum marjin.** SVM, sınıfları `wᵀx + b = 0` hiperdüzlemiyle ayırır. Marjin genişliği `2/‖w‖`'dir.
 Yumuşak marjinli primal problem şöyledir:
 
@@ -131,6 +139,53 @@ yalnızca birinin doğru bildiği dokümanları sayar.
 Süre `time.perf_counter` ile, bellek `tracemalloc` ile ayrı ayrı ve sırayla ölçülmüştür.
 Model boyutu da pickle edilmiş boyut olarak raporlanmıştır.
 
+### 4.5 Sistem mimarisi
+
+Sistem iki akıştan oluşur:
+- **Deney akışı** (`python main.py`): Veriyi indirir, bütün deneyleri çalıştırır ve sonuçları yazar.
+- **Tahmin akışı** (`streamlit run app.py`): Kaydedilmiş modeli yükler ve kullanıcının yapıştırdığı
+  metni sınıflandırır.
+
+İki akış **aynı Pipeline nesnesini** kullanır. Bu sayede demo ekranındaki metin, eğitimdekiyle birebir
+aynı ön işlemeden geçer.
+
+```mermaid
+flowchart LR
+    HF[(Hugging Face<br/>TTC4900)] -->|data.py| P[data/ttc4900.parquet]
+    P --> EXP[experiments.py<br/>D0–D6]
+    CFG[config.py<br/>seed, C, γ, K] --> EXP
+    EXP -->|build_pipeline| PIPE
+    subgraph PIPE [pipeline.py: sklearn Pipeline]
+        direction LR
+        A[TurkishPreprocessor<br/>preprocess.py] --> B[TfidfVectorizer] --> C[SelectKBest<br/>feature_selection.py] --> D[LinearSVC / SVC-rbf]
+    end
+    EXP -->|evaluate.py| RES[results/<br/>CSV, PNG, ozet.json]
+    EXP -->|joblib| M[results/model.joblib]
+    M --> APP[app.py<br/>Streamlit demo]
+    U([Kullanıcı metni]) --> APP --> L([Kategori + karar puanları])
+```
+
+| Modül | Sorumluluk |
+|---|---|
+| `main.py` | Giriş noktası; `run_all()` fonksiyonunu çağırır. |
+| `src/config.py` | Bütün sabitler: seed, dosya yolları (proje köküne göre), C/γ/K listeleri, dengesizlik oranları. |
+| `src/data.py` | Veriyi indirme (hata yönetimiyle) ve yükleme; etiket doğrulaması. |
+| `src/preprocess.py` | `TurkishPreprocessor` sınıfı (scikit-learn `TransformerMixin`): RegEx, I/İ uyumlu küçük harf, stop-word, kök bulma. |
+| `src/feature_selection.py` | IIR 13.5'e göre MI ve χ² puan fonksiyonları (`SelectKBest` ile kullanılır). |
+| `src/pipeline.py` | `build_pipeline()`: dört adımlı Pipeline'ı kernel, C, γ, seçici, K ve class_weight parametreleriyle kurar. |
+| `src/evaluate.py` | Süre/bellek ölçümü, F1 metrikleri, McNemar testi, Top-15 çıkarımı, bütün grafikler. |
+| `src/experiments.py` | D0–D6 deneylerinin sırası ve sonuçların `results/` klasörüne yazılması. |
+| `app.py` | Demo ekranı: model yoksa uyarı verir, boş metni reddeder, tahmini ve karar puanlarını gösterir. |
+| `tests/` | Birim testleri: I/İ dönüşümü, RegEx temizliği, MI/χ² (kitap örneği), McNemar. |
+
+**Tasarım kararları:**
+- Ön işleme Pipeline'ın içindedir. Hem test verisinin eğitime sızması önlenir hem de kaydedilen model
+  ham metni doğrudan kabul eder.
+- Ön işleme veriden bir şey öğrenmez. Bu yüzden doküman başına sonuçlar önbelleğe alınır
+  (`lru_cache`); Grid Search'te aynı metin tekrar tekrar işlenmez ve sonuç değişmez.
+- Bütün rastgelelik tek bir seed'e (`config.SEED = 42`) bağlıdır. Deneyler aynı sonuçlarla yeniden
+  üretilebilir (Bölüm 8).
+
 ## 5. Deneyler ve bulgular
 
 ### 5.1 Grid Search (D1, yalnızca eğitim seti, 5-Fold, tüm sözlük)
@@ -140,6 +195,11 @@ Model boyutu da pickle edilmiş boyut olarak raporlanmıştır.
 | C | 0,01 | 0,1 | **1** | 10 | 100 |
 |---|---|---|---|---|---|
 | CV Macro-F1 | 0,8819 | 0,8994 | **0,9091** | 0,9050 | 0,9010 |
+
+![Linear Grid Search](results/d1_grid_linear.png)
+
+Linear SVM'de C = 1'den sonra başarım hafifçe düşmektedir. Bu, marjinin fazla daralmasıyla oluşan
+aşırı öğrenmeye işaret eder.
 
 **RBF SVM** (`results/d1_grid_rbf.csv`): En iyi kombinasyon **C = 100, γ = 0,01** ile CV Macro-F1 = 0,9052 (±0,0072).
 
@@ -184,6 +244,8 @@ En iyi C ve γ sabit tutularak ölçülmüştür. Değerler CV Macro-F1'dir (`re
 ### 5.3 Test seti sonuçları (D3)
 
 Seçilen yapılandırmalar (CV'ye göre): Linear için C=1 ve tüm sözlük; RBF için C=100, γ=0,01 ve tüm sözlük.
+Sınıf bazında sonuçlar `results/d3_test_rapor_linear.csv` ve `results/d3_test_rapor_rbf.csv`
+dosyalarındadır. Bütün deneylerin özeti `results/ozet.json` dosyasındadır.
 
 | Sınıf | Linear P | Linear R | Linear F1 | RBF P | RBF R | RBF F1 |
 |---|---|---|---|---|---|---|
