@@ -1,0 +1,24 @@
+# Sanal ortam ve önbellekler
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Veri ve modeller main.py tarafından üretilir/indirilir
+data/
+*.joblib
+*.pkl
+*.parquet
+
+# Editör / araç ayarları
+.claude/
+.vscode/
+.idea/
+
+# Gizli bilgiler
+.env
+
+# Ders materyali (repo içeriği değil)
+Proje_Listesi.pdf
+BASLANGIC.md

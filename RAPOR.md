@@ -1,0 +1,339 @@
+# Yüksek Boyutlu Metin Uzayında Destek Vektör Makineleri: Linear vs. RBF SVM
+
+**Proje 5.3, Akıllı Bilgi Erişim Sistemleri ve Metin Analitiği**
+Veri: TTC4900 Türkçe haber derlemi · Kod: bu depo · Tüm sayılar `results/` klasöründeki dosyalardan alınmıştır.
+
+---
+
+## 1. Amaç
+
+Seyrek ve yüksek boyutlu TF-IDF uzayında Doğrusal (Linear) SVM ile RBF çekirdekli SVM şu açılardan
+karşılaştırılmıştır: sınıflandırma başarımı, eğitim/test süresi ve bellek. Ek olarak:
+
+- C ve γ hiper-parametreleri 5-Fold Grid Search ile ayarlanmıştır.
+- MI ve χ² ile özellik sayısının (K) etkisi ölçülmüştür.
+- Linear SVM ağırlıklarından sınıf başına en ayırt edici 15 terim çıkarılmıştır.
+- `class_weight='balanced'` ayarının dengesiz veride Macro-F1'e katkısı test edilmiştir.
+
+## 2. Teorik arka plan
+
+**Maksimum marjin.** SVM, sınıfları `wᵀx + b = 0` hiperdüzlemiyle ayırır. Marjin genişliği `2/‖w‖`'dir.
+Yumuşak marjinli primal problem şöyledir:
+
+```
+min_{w,b,ξ}  ½‖w‖² + C Σ ξᵢ     kısıtlar:  yᵢ(wᵀxᵢ + b) ≥ 1 − ξᵢ,  ξᵢ ≥ 0
+```
+
+C büyüdükçe hatalar ağır cezalandırılır ve marjin daralır (aşırı öğrenme riski). C küçüldükçe marjin
+genişler (eksik öğrenme riski).
+
+**Çekirdekler.** Linear çekirdek `K(x,z) = xᵀz`, RBF çekirdek ise `K(x,z) = exp(−γ‖x−z‖²)` şeklindedir.
+TF-IDF vektörleri L2 normalize olduğundan `‖x−z‖² = 2 − 2xᵀz` eşitliği geçerlidir. Bu yüzden:
+
+```
+K_RBF(x,z) = e^{−2γ} · e^{2γ·xᵀz}  ≈  e^{−2γ} (1 + 2γ·xᵀz)      (γ küçükken)
+```
+
+Sabit terim, SVM'in `Σαᵢyᵢ = 0` kısıtı nedeniyle karar fonksiyonundan düşer. Dolayısıyla küçük γ
+değerlerinde RBF SVM, etkin cezası `C_eff ≈ 2γ·e^{−2γ}·C` olan bir **doğrusal** SVM gibi davranır.
+Bu ilişki Bölüm 5.1'deki ısı haritasını açıklamaktadır.
+
+**Çok sınıflı strateji.** `LinearSVC` (liblinear) One-vs-Rest kullanır, yani 7 ikili model eğitir.
+`SVC` (libsvm) ise One-vs-One kullanır: 7·6/2 = 21 ikili model eğitir ve oylama yapar.
+
+**Zaman karmaşıklığı.** n eğitim dokümanı, nnz sıfır olmayan değer sayısı, K sınıf sayısıdır.
+
+| | Eğitim | Tahmin (doküman başına) |
+|---|---|---|
+| LinearSVC (dual koordinat inişi) | Θ(K · T · nnz(X)); T: iterasyon sayısı | Θ(K · nnz(x)) |
+| SVC-RBF (SMO) | ampirik olarak Θ(n²)–Θ(n³) çekirdek hesabı, her biri Θ(nnz) | Θ(n_SV · nnz(x)) |
+
+RBF modelinin tahmin maliyeti destek vektörü sayısıyla (n_SV) doğru orantılı büyür.
+Linear modelde ise tahmin yalnızca K adet iç çarpımdır.
+
+## 3. Veri
+
+TTC4900, 7 kategoride toplam 4900 haber içerir (`results/d0_kategori_dagilimi.csv`):
+
+| siyaset | dunya | ekonomi | kultur | saglik | spor | teknoloji |
+|---|---|---|---|---|---|---|
+| 700 | 700 | 700 | 700 | 700 | 700 | 700 |
+
+**Veri tamamen dengelidir.** Bu nedenle class_weight deneyi için yapay dengesizlik oluşturulmuştur
+(Bölüm 5.6). Ortalama doküman uzunluğu 268,7 kelimedir. En uzun haberler siyaset (ort. 336,7),
+sağlık (330,0) ve ekonomi (326,9) kategorilerinde, en kısalar dünya (193,0) ve spor (205,4)
+kategorilerindedir (`results/d0_dokuman_uzunlugu.csv`).
+
+Derlem dağıtıcı tarafından önceden küçük harfe çevrilmiş ve noktalaması temizlenmiştir. Kesme işaretli
+ekler ayrı kelime olarak bırakılmış (`mhp nin`), çok kelimeli özel isimler ise alt çizgiyle
+birleştirilmiştir (`koray_aydın`, `ak_parti`).
+
+![Kategori dağılımı](results/d0_kategori_dagilimi.png)
+
+## 4. Yöntem
+
+### 4.1 Ön işleme (`src/preprocess.py`)
+
+1. **RegEx temizliği:** URL'ler, rakamlar ve noktalama silinir. Derlem zaten temiz olsa da demo
+   ekranına yapıştırılan ham metin için bu adım gereklidir.
+2. **Türkçe uyumlu küçük harf:** Python'un `str.lower()` fonksiyonu `I` harfini `i`ye çevirir,
+   oysa Türkçede doğrusu `ı`dır. Önce `I→ı` ve `İ→i` dönüşümü yapılır, sonra küçültülür
+   (birim testi: `IŞIK İSTANBUL → ışık istanbul`).
+3. **Stop-word:** NLTK'nın 53 kelimelik Türkçe listesine haberlerde çok sık geçen 8 işlev kelimesi
+   eklenmiştir (`bir, olarak, olan, ancak, sonra, kadar, göre, değil`). Tek harfli kalıntılar da atılır.
+4. **Kök bulma:** Snowball Türkçe kök bulucusu (`snowballstemmer`) kullanılmıştır. Alt çizgili özel
+   isim öbekleri köke indirgenmez, çünkü kök bulucu bunları bozmaktadır (`aydın → a`).
+
+Ön işleme sonrasında sözlük 111.028 farklı kelimeden 52.679 köke iner (%52,6 küçülme).
+Tüm derlemin ön işlemesi 7,7 saniye sürer.
+
+**Kök bulucunun sınırlılığı:** Snowball Türkçe bazı kelimeleri fazla kırpmaktadır. Örnekler:
+`milyon→milyo`, `başkan→başka`, `önce→ö`, `üye→ü`. Bunun sonucu olarak `başka` kökü hem
+"başkan" hem "başka" kelimelerini temsil eder. Zemberek gibi morfolojik analizciler bu hatayı
+azaltır, fakat Java bağımlılığı getirir.
+
+### 4.2 Sızıntısız Pipeline (`src/pipeline.py`)
+
+```
+Ham metin → TurkishPreprocessor → TfidfVectorizer(sublinear_tf) → SelectKBest(MI | χ²) → LinearSVC | SVC(rbf)
+```
+
+- Veri, sınıf oranları korunarak %70 eğitim (3430) / %30 test (1470) olarak ayrılmıştır (`random_state=42`).
+- Bütün model seçimi (Grid Search, K seçimi) **yalnızca eğitim setinde**, `StratifiedKFold(5, shuffle, seed=42)` ile yapılmıştır.
+- Pipeline her katta baştan eğitilir. Böylece TF-IDF sözlüğü, IDF değerleri ve MI/χ² puanları yalnızca o katın eğitim kısmından öğrenilir.
+- Test seti en sonda **bir kez** kullanılmıştır ve hiçbir seçim test skoruna göre yapılmamıştır.
+- `sublinear_tf=True` ayarı derste anlatılan `1 + log(tf)` ağırlığına karşılık gelir.
+
+### 4.3 Özellik seçimi (`src/feature_selection.py`)
+
+Ders kitabındaki (IIR 13.5) 2×2 tablo tanımı sıfırdan kodlanmıştır. Terimin dokümanda varlığı (U)
+ile dokümanın c sınıfında olup olmadığı (C) karşılaştırılır. N₁₁, N₁₀, N₀₁, N₀₀ sayılarından:
+
+```
+I(U;C) = Σ_{e_t,e_c ∈ {0,1}}  (N_{e_t e_c}/N) · log₂( N·N_{e_t e_c} / (N_{e_t·} N_{·e_c}) )
+χ²     = N (N₁₁N₀₀ − N₁₀N₀₁)² / ((N₁₁+N₀₁)(N₁₁+N₁₀)(N₁₀+N₀₀)(N₀₁+N₀₀))
+```
+
+Çok sınıflı durumda bir terimin puanı, sınıflar arasındaki en yüksek puandır.
+Kodun doğruluğu, kitaptaki 'export'/'poultry' örneğiyle (MI ≈ 0,0001105, χ² ≈ 284) birim
+testinde kontrol edilmiştir. Bu tercihin sebebi şudur: scikit-learn'ün `chi2` fonksiyonu terimin
+varlığını değil TF-IDF değerlerini toplar ve kitaptaki tanımla birebir aynı değildir.
+
+### 4.4 Değerlendirme
+
+Model seçiminde Macro-F1 kullanılmıştır. Ayrıca sınıf bazında Precision/Recall/F1 ve Micro-F1
+raporlanmıştır. Her doküman tek bir sınıfa ait olduğundan **Micro-F1 değeri doğruluk (accuracy)
+ile aynıdır.**
+
+İki modelin test seti farkının anlamlılığı McNemar kesin testi ile sınanmıştır. Bu test, iki modelden
+yalnızca birinin doğru bildiği dokümanları sayar.
+
+Süre `time.perf_counter` ile, bellek `tracemalloc` ile ayrı ayrı ve sırayla ölçülmüştür.
+Model boyutu da pickle edilmiş boyut olarak raporlanmıştır.
+
+## 5. Deneyler ve bulgular
+
+### 5.1 Grid Search (D1, yalnızca eğitim seti, 5-Fold, tüm sözlük)
+
+**Linear SVM** (`results/d1_grid_linear.csv`):
+
+| C | 0,01 | 0,1 | **1** | 10 | 100 |
+|---|---|---|---|---|---|
+| CV Macro-F1 | 0,8819 | 0,8994 | **0,9091** | 0,9050 | 0,9010 |
+
+**RBF SVM** (`results/d1_grid_rbf.csv`): En iyi kombinasyon **C = 100, γ = 0,01** ile CV Macro-F1 = 0,9052 (±0,0072).
+
+![RBF ısı haritası](results/d1_grid_rbf.png)
+
+**Yorum:**
+- Isı haritasında iyi sonuçlar bir köşegen boyunca dizilmiştir: (C=100, γ=0,01), (C=10, γ=0,1) ve (C=1, γ=1).
+  Bölüm 2'deki yaklaşıma göre ilk iki noktanın etkin cezası `C_eff ≈ 2γe^{−2γ}C` yaklaşık 1,96 ve
+  1,64'tür. Bu değerler Linear SVM'in en iyi C değerine (1) çok yakındır. Yani RBF SVM en iyi
+  bölgesinde neredeyse doğrusal bir sınıflandırıcı gibi çalışmaktadır.
+- `C·γ` değerinin çok küçük olduğu sol üstteki 9 hücre yaklaşık 0,831 vermiştir. Dikkat çekici olan
+  şudur: γ sabitken C değiştirilse bile skor **birebir aynı** kalmaktadır (örneğin γ=0,001 için C=0,01,
+  0,1, 1 ve 10'da 0,83107). Olası açıklama: çok güçlü düzenlileştirmede tüm αᵢ değerleri C sınırına
+  dayanır. Bu durumda karar fonksiyonu `C·Σyᵢ K(xᵢ,x) + b` olur ve sınıf sıralaması C'den bağımsızdır.
+  Model, sınıf merkezlerine benzeyen (Rocchio'ya yakın) bir sınıflandırıcıya dönüşür.
+- Grid Search tablolarındaki `mean_fit_time` sütunu 8 çekirdekte paralel çalışma sırasında ölçüldüğü
+  için gürültülüdür. Süre karşılaştırması için Bölüm 5.4'teki sıralı ölçümler kullanılmalıdır.
+
+### 5.2 Özellik seçimi: MI ve χ² ile K (D2, 5-Fold CV)
+
+En iyi C ve γ sabit tutularak ölçülmüştür. Değerler CV Macro-F1'dir (`results/d2_ozellik_secimi.csv`):
+
+| Model + seçici | K=100 | 500 | 1000 | 5000 | Tüm sözlük (≈44,9 bin) |
+|---|---|---|---|---|---|
+| Linear + χ² | 0,7839 | 0,8711 | 0,8948 | 0,9036 | **0,9091** |
+| Linear + MI | 0,7838 | 0,8765 | 0,8909 | 0,9038 | **0,9091** |
+| RBF + χ² | 0,7144 | 0,8544 | 0,8809 | 0,8975 | **0,9052** |
+| RBF + MI | 0,7308 | 0,8624 | 0,8850 | 0,9001 | **0,9052** |
+
+![F1 - K grafiği](results/d2_ozellik_secimi.png)
+
+**Yorum:**
+- Başarım K ile düzenli olarak artmış, en iyi sonuç her iki model için de tüm sözlükle alınmıştır.
+  SVM, düzenlileştirme sayesinde gereksiz özelliklerden pek zarar görmez.
+- K = 5000 (özelliklerin yaklaşık %11'i) kullanıldığında kayıp yalnızca yaklaşık 0,005'tir.
+  Hızın ve model boyutunun önemli olduğu durumlarda bu iyi bir ödünleşimdir.
+- Küçük K değerlerinde RBF daha fazla zarar görmüştür (K=100'de 0,71–0,73, Linear'da 0,78).
+  MI bu bölgede RBF için χ²'den biraz daha iyidir.
+- Diğer farklar kat standart sapmalarıyla (yaklaşık 0,007–0,018) aynı büyüklüktedir.
+  Bu yüzden MI ile χ² arasında genel bir üstünlük iddia edilemez.
+
+### 5.3 Test seti sonuçları (D3)
+
+Seçilen yapılandırmalar (CV'ye göre): Linear için C=1 ve tüm sözlük; RBF için C=100, γ=0,01 ve tüm sözlük.
+
+| Sınıf | Linear P | Linear R | Linear F1 | RBF P | RBF R | RBF F1 |
+|---|---|---|---|---|---|---|
+| siyaset | 0,9082 | 0,8952 | 0,9017 | 0,9020 | 0,8762 | 0,8889 |
+| dunya | 0,8905 | 0,8905 | 0,8905 | 0,8744 | 0,8952 | 0,8847 |
+| ekonomi | 0,8693 | 0,8238 | 0,8460 | 0,8660 | 0,8619 | 0,8640 |
+| kultur | 0,9309 | 0,9619 | 0,9461 | 0,9259 | 0,9524 | 0,9390 |
+| saglik | 0,9361 | 0,9762 | 0,9557 | 0,9619 | 0,9619 | 0,9619 |
+| spor | 0,9855 | 0,9714 | 0,9784 | 0,9902 | 0,9667 | 0,9783 |
+| teknoloji | 0,9052 | 0,9095 | 0,9074 | 0,9005 | 0,9048 | 0,9026 |
+| **Macro-F1** | | | **0,9180** | | | **0,9171** |
+| **Micro-F1 (= doğruluk)** | | | **0,9184** | | | **0,9170** |
+
+McNemar testi (`results/d3_mcnemar_linear_rbf.csv`): 1470 test dokümanından 15 tanesini yalnızca
+Linear SVM, 13 tanesini yalnızca RBF SVM doğru sınıflandırmıştır. Kesin binom testine göre
+**p = 0,85** çıkmıştır; fark istatistiksel olarak anlamlı değildir (α = 0,05).
+
+Toplamda Linear 1350, RBF 1348 dokümanı doğru bilmiştir; fark yalnızca 2 dokümandır. Test başarımları **pratikte aynıdır**. En zor sınıf iki model için de
+ekonomidir; en kolay sınıf spordur.
+
+| Linear | RBF |
+|---|---|
+| ![](results/d3_karisiklik_linear.png) | ![](results/d3_karisiklik_rbf.png) |
+
+### 5.4 Süre ve bellek (D4)
+
+Ölçümler tam eğitim seti (3430 doküman) ve test seti (1470 doküman) üzerinde sırayla yapılmıştır
+(`results/d4_test_ve_verimlilik.csv`):
+
+| | Linear SVM | RBF SVM | Oran |
+|---|---|---|---|
+| Eğitim süresi | 2,11 s | 15,52 s | RBF 7,3× yavaş |
+| Test süresi (1470 dok.) | 0,35 s | 4,19 s | RBF 12,1× yavaş |
+| Doküman başına tahmin | 0,23 ms | 2,85 ms | |
+| Model boyutu (Pipeline, pickle) | 3,37 MB | 5,10 MB | |
+| Yalnızca SVM bileşeni | 2,40 MB | 4,12 MB | |
+| Destek vektörü sayısı | (yok) | 2570 / 3430 (%74,9) | |
+| Tepe bellek (tracemalloc) | 20,95 MB | 20,95 MB | |
+
+**Yorum:**
+- RBF modeli eğitim dokümanlarının yaklaşık dörtte üçünü destek vektörü olarak saklamaktadır.
+  Tahmin maliyeti Θ(n_SV · nnz) olduğundan test süresi 12 kat artmıştır. Bu sonuç Bölüm 2'deki
+  karmaşıklık analiziyle uyumludur.
+- Linear model yalnızca 7 × 44.861 boyutlu bir ağırlık matrisi saklar (float64 ile ≈ 2,4 MB).
+  Bu da ölçülen SVM boyutuyla örtüşmektedir.
+- **Ölçüm sınırlılığı:** `tracemalloc` yalnızca Python/NumPy tarafındaki bellek ayırmalarını görür.
+  İki modelde aynı çıkan tepe değer TF-IDF adımına aittir. liblinear/libsvm'in C tarafında ayırdığı
+  bellek bu sayıya dahil değildir. Bu yüzden modeller arasındaki bellek farkı için model boyutu daha
+  güvenilir bir göstergedir.
+- Süreler, önbelleği ısınmış ön işleme ile ölçülmüştür; ön işleme ayrıca 4900 doküman için 7,7 s
+  sürmektedir.
+- Süreler makineye ve ana göre değişir. Aynı makinedeki ilk çalıştırmada oranlar 10,4× (eğitim) ve
+  14,5× (test) çıkmıştı. Kesin oran değişse de RBF'nin bir büyüklük mertebesi yavaş olduğu sonucu
+  iki ölçümde de aynıdır.
+
+![Süreler](results/d4_sure.png)
+
+### 5.5 Linear SVM ağırlıkları: sınıf başına Top-15 terim (D5)
+
+![Top-15](results/d5_top15.png)
+
+Her sınıf için w katsayısı en pozitif olan 15 terim (kök) `results/d5_top15.csv` dosyasındadır.
+Terimlerin çoğu konuyla doğrudan ilgilidir:
+- spor: `maç, kulüp, taraftar, futbolcu, transfer`
+- sağlık: `hastalık, hasta, ilaç, kanser, ameliyat`
+- siyaset: `chp, ak_parti, milletvekil, tbmm`
+
+Dikkat çeken bulgular:
+- **Kaynak izi:** "dünya" sınıfının en güçlü iki terimi `ciha` ve `aa`'dır. Bunlar büyük olasılıkla
+  Cihan Haber Ajansı ve Anadolu Ajansı adlarıdır. Bu durumda model kısmen konuyu değil, haberin
+  kaynağını öğrenmektedir. Bu, derlemin bir yanlılığıdır ve başka kaynaklardan gelen haberlerde
+  başarımı düşürebilir.
+- **Ek kalıntısı:** `nın` gibi, kesme işaretinden ayrılmış ekler de ayırt edici çıkmıştır.
+- **Aşırı kırpma:** `kullanıç`, `telefo`, `ipho`, `erdoğa`, `tak` (takım) gibi kökler Bölüm 4.1'deki
+  Snowball sınırlılığını göstermektedir.
+- **Özel isim öbekleri** (`başbakan_erdoğan`, `yönetim_kurulu`, `sağlık_bakanlığı`) korunduğu için
+  güçlü özellikler olarak listeye girmiştir.
+
+### 5.6 class_weight deneyi (D6) — yapay dengesizlik
+
+> **Önemli:** TTC4900 dengeli olduğu için dengesizlik **yapay olarak ve yalnızca eğitim setinde**
+> oluşturulmuştur. Eğitim setindeki bazı sınıflardan seed'li rastgele örnekleme ile doküman atılmıştır.
+> Test seti (her sınıftan 210 doküman) hiç değiştirilmemiştir. C ve γ değerleri dengeli veride bulunan
+> en iyi değerlerdir.
+
+Dengesiz eğitim seti (`results/d6_dengesiz_egitim_dagilimi.csv`, toplam 1862 doküman, oran 10:1):
+
+| siyaset | dunya | ekonomi | kultur | saglik | spor | teknoloji |
+|---|---|---|---|---|---|---|
+| 490 (%100) | 490 (%100) | 490 (%100) | 147 (%30) | 147 (%30) | 49 (%10) | 49 (%10) |
+
+Sonuçlar test setinde ölçülmüştür (`results/d6_class_weight.csv`):
+
+| Model | class_weight | Macro-F1 | Micro-F1 | Recall spor | Recall teknoloji |
+|---|---|---|---|---|---|
+| Linear | None | 0,8255 | 0,8299 | 0,7524 | 0,4667 |
+| Linear | balanced | **0,8507** | **0,8531** | **0,8095** | **0,5571** |
+| RBF | None | 0,8055 | 0,8102 | 0,7048 | 0,4333 |
+| RBF | balanced | 0,8107 | 0,8150 | 0,7095 | 0,4524 |
+
+![class_weight](results/d6_class_weight.png)
+
+**Yorum:**
+- `balanced` ayarı her sınıfın C cezasını `n / (K · n_c)` katsayısıyla çarpar, yani az örnekli
+  sınıfların hatalarını daha ağır cezalandırır.
+- Linear SVM'de Macro-F1 +0,025 artmıştır. En büyük kazanç en az örnekli iki sınıfın recall
+  değerindedir: teknoloji +0,09, spor +0,06.
+- RBF SVM'de kazanç küçüktür (+0,005). Olası bir açıklama, RBF için seçilen C=100 değerinin zaten
+  çok yüksek olmasıdır: hatalar ağır cezalandırıldığı için sınıf ağırlıklarının göreli etkisi azalır.
+- Dengesizlik iki model için de başarımı düşürmüştür (dengeli veride yaklaşık 0,918'e karşı 0,81–0,85).
+  `balanced` ayarı bu kaybın yalnızca bir kısmını telafi eder.
+- Bu deney tek bir bölme ve tek bir seed ile yapılmıştır, yani varyans tahmini yoktur.
+
+## 6. Tartışma ve model seçimi
+
+- **Başarım:** CV'de (0,9091'e karşı 0,9052) ve test setinde (0,9180'e karşı 0,9171) Linear SVM
+  RBF'ye eşit ya da çok az üstündür. Fark istatistiksel olarak anlamlı değildir (McNemar p = 0,85).
+- **Neden RBF kazanmıyor?** Yaklaşık 45 bin boyutlu seyrek TF-IDF uzayında, sınıfların doğrusal bir
+  hiperdüzlemle ayrılabilmesi için zaten yeterli boyut vardır (Joachims, 1998). RBF'nin doğrusal
+  olmayan esnekliği ek bilgi getirmemektedir. Bölüm 5.1'deki köşegen yapı da RBF'nin en iyi
+  bölgesinde doğrusal davrandığını göstermektedir.
+- **Maliyet:** Linear SVM yaklaşık 7–10 kat hızlı eğitilir, 12–14 kat hızlı tahmin yapar ve daha küçüktür.
+  Ayrıca w katsayıları yorumlanabilir (Bölüm 5.5); RBF modelinde böyle doğrudan bir yorum yoktur.
+- **Dengesiz veri:** `class_weight='balanced'` Linear SVM'de belirgin, RBF'de sınırlı fayda sağlamıştır.
+- **Sonuç:** Bu görev için **Linear SVM** önerilir. Demo ekranı da CV skoruna göre seçilen Linear
+  SVM modelini kullanmaktadır.
+
+## 7. Sınırlılıklar
+
+- Tek bir veri seti ve tek bir eğitim/test bölmesi kullanılmıştır. CV standart sapmaları raporlanmış
+  olsa da test sonuçları tek bölmeye aittir.
+- Snowball kök bulucusu aşırı kırpma yapmaktadır (Bölüm 4.1).
+- Derlemde haber ajansı adı gibi kaynak izleri vardır (Bölüm 5.5).
+- Bellek ölçümü C kütüphanelerinin ayırdığı belleği kapsamamaktadır (Bölüm 5.4).
+- Süreler tek bir makinede ölçülmüştür.
+
+## 8. Tekrarlanabilirlik
+
+- Bütün rastgelelik `SEED = 42` (`src/config.py`) ile sabittir: bölme, CV katları, LinearSVC ve
+  dengesizlik örneklemesi. Aynı kod, temiz bir klonda yeniden çalıştırıldığında tüm F1 değerleri
+  aynen elde edilmiştir; yalnızca süre ölçümleri değişir.
+- Komutlar: `python main.py` (tüm deneyler, bu makinede yaklaşık 10 dakika), `python -m pytest`,
+  `streamlit run app.py`.
+- Ortam: Windows 11, AMD64 işlemci (8 mantıksal çekirdek), Python 3.15.2, scikit-learn 1.10.0,
+  NumPy 2.5.5, SciPy 1.18.1, pandas 3.1.2, pyarrow 26.0.1, matplotlib 3.11.2,
+  snowballstemmer 3.2.1, Streamlit 1.68.0.
+
+## Kaynaklar
+
+- Manning, C. D., Raghavan, P., Schütze, H. (2008). *Introduction to Information Retrieval*. Cambridge University Press. Bölüm 13 (özellik seçimi), Bölüm 15 (SVM).
+- Joachims, T. (1998). Text categorization with Support Vector Machines: Learning with many relevant features. *ECML*.
+- Yıldırım, S., Yıldız, T. (2018). A comparative analysis of text classification for Turkish language. *Pamukkale Univ. Mühendislik Bilimleri Dergisi*, 24(5), 879–886. doi:10.5505/pajes.2018.15931 (TTC4900 veri seti).
+- Pedregosa, F. vd. (2011). Scikit-learn: Machine Learning in Python. *JMLR* 12.
