@@ -161,22 +161,81 @@ flowchart LR
     end
     EXP -->|evaluate.py| RES[results/<br/>CSV, PNG, ozet.json]
     EXP -->|joblib| M[results/model.joblib]
-    M --> APP[app.py<br/>Streamlit demo]
+    M --> CLF[classifier.py<br/>NewsClassifier]
+    CLF --> APP[app.py<br/>Streamlit demo]
     U([Kullanıcı metni]) --> APP --> L([Kategori + karar puanları])
 ```
 
+**Sınıf yapısı.** Durum tutan üç bileşen sınıf olarak yazılmıştır. Durum tutmayan hesaplar (MI/χ²
+puanları, metrikler, grafikler) ise saf fonksiyonlardır; bu fonksiyonlar sınıflar tarafından çağrılır.
+
+```mermaid
+classDiagram
+    direction LR
+    class TurkishPreprocessor {
+        +fit(X, y) self
+        +transform(X) list~str~
+    }
+    class SVMExperiment {
+        +Path results_dir
+        +DataFrame train_df
+        +DataFrame test_df
+        +dict best_params
+        +dict configs
+        +dict pipes
+        +dict summary
+        +load_and_split()
+        +explore()
+        +grid_search()
+        +feature_selection()
+        +evaluate_on_test()
+        +top_features()
+        +class_weight_experiment()
+        +save_demo_model()
+        +run() dict
+    }
+    class NewsClassifier {
+        +Pipeline pipeline
+        +str model_name
+        +int n_features
+        +load(path)$ NewsClassifier
+        +preprocess(text)$ str
+        +predict(text) tuple
+    }
+    class Pipeline {
+        <<scikit-learn>>
+    }
+    TransformerMixin <|-- TurkishPreprocessor
+    BaseEstimator <|-- TurkishPreprocessor
+    Pipeline *-- TurkishPreprocessor : ilk adım
+    SVMExperiment ..> Pipeline : build_pipeline() ile kurar, eğitir
+    NewsClassifier o-- Pipeline : kayıtlı modeli sarar
+```
+
+- **`TurkishPreprocessor`** scikit-learn'ün `BaseEstimator` ve `TransformerMixin` sınıflarından türer.
+  Bu sayede Pipeline'ın bir adımı olarak `fit/transform` arayüzüne uyar.
+- **`SVMExperiment`** deney adımları arasında taşınan durumu tutar: veri bölmesi, en iyi parametreler,
+  seçilen yapılandırmalar, eğitilmiş modeller ve özet. Her deney ayrı bir metottur (D0 `explore`,
+  D1 `grid_search`, D2 `feature_selection`, D3/D4 `evaluate_on_test`, D5 `top_features`,
+  D6 `class_weight_experiment`);
+  `run()` metodu bunları sırayla çağırır. Sonuç klasörü kurucu parametresidir
+  (`SVMExperiment(results_dir=...)`), böylece deneyler başka bir klasöre de üretilebilir.
+- **`NewsClassifier`** eğitim kodundan bağımsız tahmin arayüzüdür. Demo ekranı yalnızca bu sınıfı
+  kullanır. Model dosyası yoksa ya da metin ön işlemeden sonra boş kalıyorsa anlaşılır bir hata verir.
+
 | Modül | Sorumluluk |
 |---|---|
-| `main.py` | Giriş noktası; `run_all()` fonksiyonunu çağırır. |
+| `main.py` | Giriş noktası; `SVMExperiment().run()` çağırır. |
 | `src/config.py` | Bütün sabitler: seed, dosya yolları (proje köküne göre), C/γ/K listeleri, dengesizlik oranları. |
 | `src/data.py` | Veriyi indirme (hata yönetimiyle) ve yükleme; etiket doğrulaması. |
 | `src/preprocess.py` | `TurkishPreprocessor` sınıfı (scikit-learn `TransformerMixin`): RegEx, I/İ uyumlu küçük harf, stop-word, kök bulma. |
 | `src/feature_selection.py` | IIR 13.5'e göre MI ve χ² puan fonksiyonları (`SelectKBest` ile kullanılır). |
 | `src/pipeline.py` | `build_pipeline()`: dört adımlı Pipeline'ı kernel, C, γ, seçici, K ve class_weight parametreleriyle kurar. |
 | `src/evaluate.py` | Süre/bellek ölçümü, F1 metrikleri, McNemar testi, Top-15 çıkarımı, bütün grafikler. |
-| `src/experiments.py` | D0–D6 deneylerinin sırası ve sonuçların `results/` klasörüne yazılması. |
-| `app.py` | Demo ekranı: model yoksa uyarı verir, boş metni reddeder, tahmini ve karar puanlarını gösterir. |
-| `tests/` | Birim testleri: I/İ dönüşümü, RegEx temizliği, MI/χ² (kitap örneği), McNemar. |
+| `src/experiments.py` | `SVMExperiment` sınıfı: D0–D6 deneyleri ve sonuçların `results/` klasörüne yazılması. |
+| `src/classifier.py` | `NewsClassifier` sınıfı: kayıtlı modeli yükleme, tahmin ve sınıf karar puanları. |
+| `app.py` | Streamlit demo ekranı; `NewsClassifier` kullanır, hataları kullanıcıya uyarı olarak gösterir. |
+| `tests/` | 9 birim testi: I/İ dönüşümü, RegEx temizliği, MI/χ² (kitap örneği), McNemar, `NewsClassifier`. |
 
 **Tasarım kararları:**
 - Ön işleme Pipeline'ın içindedir. Hem test verisinin eğitime sızması önlenir hem de kaydedilen model

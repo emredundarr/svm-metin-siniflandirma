@@ -48,7 +48,7 @@ Veri setinin lisansı belirtilmediği için veri bu depoya eklenmemiştir.
 
 ```bash
 python main.py            # tüm deneyler; sonuçlar results/ klasörüne yazılır
-python -m pytest          # ön işleme ve MI/χ² birim testleri
+python -m pytest          # birim testleri (ön işleme, MI/χ², McNemar, NewsClassifier)
 streamlit run app.py      # demo ekranı (önce main.py çalışmış olmalı)
 ```
 
@@ -66,8 +66,9 @@ src/preprocess.py       TurkishPreprocessor: RegEx, I/İ uyumlu küçük harf, s
 src/stopwords_tr.txt    Türkçe stop-word listesi
 src/feature_selection.py  MI ve χ² puanları (IIR 13.5 tanımı)
 src/pipeline.py         Ön işleme -> TF-IDF -> SelectKBest -> SVM Pipeline'ı
-src/evaluate.py         metrikler, süre/bellek ölçümü, grafikler
-src/experiments.py      D0-D6 deneyleri
+src/evaluate.py         metrikler, süre/bellek ölçümü, McNemar, grafikler
+src/experiments.py      SVMExperiment sınıfı: D0-D6 deneyleri
+src/classifier.py       NewsClassifier sınıfı: kayıtlı modelle tahmin (demo kullanır)
 tests/                  birim testleri
 results/                deney tabloları (CSV), grafikler (PNG), ozet.json
 RAPOR.md                teknik rapor
