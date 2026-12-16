@@ -15,7 +15,7 @@ Ayrıntılı bulgular için: [RAPOR.md](RAPOR.md)
 ## Kurulum
 
 ```bash
-git clone <REPO_URL>
+git clone https://github.com/emredundarr/svm-metin-siniflandirma.git
 cd svm-metin-siniflandirma
 python -m venv .venv
 ```
