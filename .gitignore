@@ -12,7 +12,6 @@ data/
 *.parquet
 
 # Editör / araç ayarları
-.claude/
 .vscode/
 .idea/
 
