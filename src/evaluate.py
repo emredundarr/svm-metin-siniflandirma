@@ -91,9 +91,12 @@ def plot_heatmap(df: pd.DataFrame, title, path):
     ax.set_yticks(range(df.shape[0]), df.index)
     ax.set_xlabel(df.columns.name)
     ax.set_ylabel(df.index.name)
+    mid = (df.values.min() + df.values.max()) / 2
     for i in range(df.shape[0]):
         for j in range(df.shape[1]):
-            ax.text(j, i, f"{df.values[i, j]:.3f}", ha="center", va="center", color="w", fontsize=8)
+            v = df.values[i, j]
+            ax.text(j, i, f"{v:.3f}", ha="center", va="center", fontsize=8,
+                    color="w" if v < mid else "k")  # açık renkli hücrede siyah yazı okunur
     fig.colorbar(im, ax=ax, label="CV Macro-F1")
     ax.set_title(title)
     fig.tight_layout()

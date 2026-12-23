@@ -1,7 +1,9 @@
 # Yüksek Boyutlu Metin Uzayında Destek Vektör Makineleri: Linear vs. RBF SVM
 
-**Proje 5.3, Akıllı Bilgi Erişim Sistemleri ve Metin Analitiği**
-Veri: TTC4900 Türkçe haber derlemi · Kod: bu depo · Tüm sayılar `results/` klasöründeki dosyalardan alınmıştır.
+**Proje 5.3, Akıllı Bilgi Erişim Sistemleri ve Metin Analitiği**  
+**Hazırlayan:** Emre Dündar  
+**GitHub:** <https://github.com/emredundarr/svm-metin-siniflandirma>  
+**Veri:** TTC4900 Türkçe haber derlemi. Tüm sayılar `results/` klasöründeki dosyalardan alınmıştır.
 
 ---
 
@@ -20,7 +22,8 @@ karşılaştırılmıştır: sınıflandırma başarımı, eğitim/test süresi 
 **Problem tanımı.** X doküman uzayı, C = {c₁, …, c_J} önceden tanımlı sınıflar kümesidir. Bu projede
 J = 7'dir: siyaset, dünya, ekonomi, kültür, sağlık, spor, teknoloji. Etiketli eğitim kümesi
 D = {(d₁, c₁), …, (d_N, c_N)} kullanılarak denetimli öğrenme ile bir sınıflandırıcı
-**γ : X → C** öğrenilir. Bu sınıflandırıcı, yeni bir dokümanı tek bir sınıfa eşler.
+**γ : X → C** öğrenilir. Bu sınıflandırıcı, yeni bir dokümanı tek bir sınıfa eşler. (Raporun geri
+kalanında γ, RBF çekirdeğinin parametresini gösterir.)
 
 Her doküman d, TF-IDF ile M boyutlu bir vektöre (x ∈ ℝᴹ) dönüştürülür. Sınıflandırıcı bu vektör
 üzerinde çalışır. Bu projede N = 3430 eğitim dokümanı vardır ve M ≈ 44,9 bin terimdir.
@@ -34,6 +37,9 @@ min_{w,b,ξ}  ½‖w‖² + C Σ ξᵢ     kısıtlar:  yᵢ(wᵀxᵢ + b) ≥ 1
 
 C büyüdükçe hatalar ağır cezalandırılır ve marjin daralır (aşırı öğrenme riski). C küçüldükçe marjin
 genişler (eksik öğrenme riski).
+
+Uygulamada `SVC` bu standart (hinge) kaybı kullanır. `LinearSVC` ise varsayılan olarak karesel hinge
+kaybını (`C Σ ξᵢ²`) kullanır. Bu yüzden iki modelin C değerleri birebir aynı ölçekte değildir.
 
 **Çekirdekler.** Linear çekirdek `K(x,z) = xᵀz`, RBF çekirdek ise `K(x,z) = exp(−γ‖x−z‖²)` şeklindedir.
 TF-IDF vektörleri L2 normalize olduğundan `‖x−z‖² = 2 − 2xᵀz` eşitliği geçerlidir. Bu yüzden:
@@ -109,7 +115,8 @@ Ham metin → TurkishPreprocessor → TfidfVectorizer(sublinear_tf) → SelectKB
 - Veri, sınıf oranları korunarak %70 eğitim (3430) / %30 test (1470) olarak ayrılmıştır (`random_state=42`).
 - Bütün model seçimi (Grid Search, K seçimi) **yalnızca eğitim setinde**, `StratifiedKFold(5, shuffle, seed=42)` ile yapılmıştır.
 - Pipeline her katta baştan eğitilir. Böylece TF-IDF sözlüğü, IDF değerleri ve MI/χ² puanları yalnızca o katın eğitim kısmından öğrenilir.
-- Test seti en sonda **bir kez** kullanılmıştır ve hiçbir seçim test skoruna göre yapılmamıştır.
+- Test seti yalnızca son değerlendirmede (D3/D4) ve class_weight deneyinde (D6) kullanılmıştır. Hiçbir
+  parametre veya model seçimi test skoruna göre yapılmamıştır.
 - `sublinear_tf=True` ayarı derste anlatılan `1 + log(tf)` ağırlığına karşılık gelir.
 
 ### 4.3 Özellik seçimi (`src/feature_selection.py`)
@@ -150,7 +157,7 @@ Sistem iki akıştan oluşur:
 aynı ön işlemeden geçer.
 
 ```mermaid
-flowchart LR
+flowchart TB
     HF[(Hugging Face<br/>TTC4900)] -->|data.py| P[data/ttc4900.parquet]
     P --> EXP[experiments.py<br/>D0–D6]
     CFG[config.py<br/>seed, C, γ, K] --> EXP
@@ -267,8 +274,8 @@ aşırı öğrenmeye işaret eder.
 **Yorum:**
 - Isı haritasında iyi sonuçlar bir köşegen boyunca dizilmiştir: (C=100, γ=0,01), (C=10, γ=0,1) ve (C=1, γ=1).
   Bölüm 2'deki yaklaşıma göre ilk iki noktanın etkin cezası `C_eff ≈ 2γe^{−2γ}C` yaklaşık 1,96 ve
-  1,64'tür. Bu değerler Linear SVM'in en iyi C değerine (1) çok yakındır. Yani RBF SVM en iyi
-  bölgesinde neredeyse doğrusal bir sınıflandırıcı gibi çalışmaktadır.
+  1,64'tür. Bu değerler Linear SVM'in en iyi C değeriyle (1) aynı mertebededir. Bu, RBF SVM'in
+  en iyi bölgesinde neredeyse doğrusal bir sınıflandırıcı gibi çalıştığını düşündürmektedir.
 - `C·γ` değerinin çok küçük olduğu sol üstteki 9 hücre yaklaşık 0,831 vermiştir. Dikkat çekici olan
   şudur: γ sabitken C değiştirilse bile skor **birebir aynı** kalmaktadır (örneğin γ=0,001 için C=0,01,
   0,1, 1 ve 10'da 0,83107). Olası açıklama: çok güçlü düzenlileştirmede tüm αᵢ değerleri C sınırına
@@ -322,8 +329,8 @@ McNemar testi (`results/d3_mcnemar_linear_rbf.csv`): 1470 test dokümanından 15
 Linear SVM, 13 tanesini yalnızca RBF SVM doğru sınıflandırmıştır. Kesin binom testine göre
 **p = 0,85** çıkmıştır; fark istatistiksel olarak anlamlı değildir (α = 0,05).
 
-Toplamda Linear 1350, RBF 1348 dokümanı doğru bilmiştir; fark yalnızca 2 dokümandır. Test başarımları **pratikte aynıdır**. En zor sınıf iki model için de
-ekonomidir; en kolay sınıf spordur.
+Toplamda Linear 1350, RBF 1348 dokümanı doğru bilmiştir; fark yalnızca 2 dokümandır. Test
+başarımları **pratikte aynıdır**. En zor sınıf iki model için de ekonomidir; en kolay sınıf spordur.
 
 | Linear | RBF |
 |---|---|
@@ -415,7 +422,10 @@ Sonuçlar test setinde ölçülmüştür (`results/d6_class_weight.csv`):
 - RBF SVM'de kazanç küçüktür (+0,005). Olası bir açıklama, RBF için seçilen C=100 değerinin zaten
   çok yüksek olmasıdır: hatalar ağır cezalandırıldığı için sınıf ağırlıklarının göreli etkisi azalır.
 - Dengesizlik iki model için de başarımı düşürmüştür (dengeli veride yaklaşık 0,918'e karşı 0,81–0,85).
-  `balanced` ayarı bu kaybın yalnızca bir kısmını telafi eder.
+  `balanced` ayarı bu kaybın yalnızca bir kısmını telafi eder. Doküman atıldığı için eğitim seti de
+  3430'dan 1862'ye inmiştir; düşüşün ne kadarının dengesizlikten, ne kadarının veri azalmasından
+  kaynaklandığı bu deneyle ayrılamaz. `None` ile `balanced` karşılaştırması bundan etkilenmez, çünkü
+  ikisi de aynı eğitim setini kullanır.
 - Bu deney tek bir bölme ve tek bir seed ile yapılmıştır, yani varyans tahmini yoktur.
 
 ## 6. Tartışma ve model seçimi
@@ -425,8 +435,8 @@ Sonuçlar test setinde ölçülmüştür (`results/d6_class_weight.csv`):
 - **Neden RBF kazanmıyor?** Yaklaşık 45 bin boyutlu seyrek TF-IDF uzayında, sınıfların doğrusal bir
   hiperdüzlemle ayrılabilmesi için zaten yeterli boyut vardır (Joachims, 1998). RBF'nin doğrusal
   olmayan esnekliği ek bilgi getirmemektedir. Bölüm 5.1'deki köşegen yapı da RBF'nin en iyi
-  bölgesinde doğrusal davrandığını göstermektedir.
-- **Maliyet:** Linear SVM yaklaşık 7–10 kat hızlı eğitilir, 12–14 kat hızlı tahmin yapar ve daha küçüktür.
+  bölgesinde doğrusala yakın davrandığını düşündürmektedir.
+- **Maliyet:** Linear SVM yaklaşık 7–10 kat hızlı eğitilir, 12–15 kat hızlı tahmin yapar ve daha küçüktür.
   Ayrıca w katsayıları yorumlanabilir (Bölüm 5.5); RBF modelinde böyle doğrudan bir yorum yoktur.
 - **Dengesiz veri:** `class_weight='balanced'` Linear SVM'de belirgin, RBF'de sınırlı fayda sağlamıştır.
 - **Sonuç:** Bu görev için **Linear SVM** önerilir. Demo ekranı da CV skoruna göre seçilen Linear
