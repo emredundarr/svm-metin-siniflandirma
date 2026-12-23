@@ -9,7 +9,7 @@ Yapıştırılan bir metnin kategorisini gösteren bir demo ekranı da vardır.
 
 ## Ön Koşullar
 
-- **Python:** `3.10` veya üzeri (Python 3.15.2 ile test edildi)
+- **Python:** `3.10` veya üzeri (Python 3.12.10 ve 3.15.2 ile test edildi)
 - **Git:** Depoyu klonlamak için kurulu olmalıdır
 - **İnternet bağlantısı:** Paketler ve veri seti (yaklaşık 5,5 MB) ilk kurulumda indirilir
 - **Ek Sistem Bağımlılıkları:** Yok
