@@ -15,6 +15,8 @@ DATA_URL = (
 )
 # Parquet'te kategori 0..6 tamsayı olarak tutulur; sıra veri setinin kartından alındı.
 LABELS = ["siyaset", "dunya", "ekonomi", "kultur", "saglik", "spor", "teknoloji"]
+# Arayüzde gösterilen Türkçe yazımlar (veri setindeki etiketler Türkçe karakter içermez)
+DISPLAY_NAMES = {"dunya": "dünya", "kultur": "kültür", "saglik": "sağlık"}
 
 TEST_SIZE = 0.30
 CV_FOLDS = 5

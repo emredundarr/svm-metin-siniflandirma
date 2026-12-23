@@ -204,21 +204,27 @@ class SVMExperiment:
         imb = pd.concat(parts)
         imb["category"].value_counts().reindex(cfg.LABELS).rename("dokuman_sayisi").to_csv(
             self._path("d6_dengesiz_egitim_dagilimi.csv"))
-        rows = []
+        rows, tests = [], []
         for kernel in self.KERNELS:
+            preds = {}
             for cw in [None, "balanced"]:
                 pipe = self._pipeline(kernel, class_weight=cw).fit(imb["text"], imb["category"])
-                y_pred = pipe.predict(self.X_test)
+                y_pred = preds[cw] = pipe.predict(self.X_test)
                 rep = per_class_report(self.y_test, y_pred, cfg.LABELS)
                 rows.append({"kernel": kernel, "class_weight": str(cw), **scores(self.y_test, y_pred),
                              **{f"recall_{c}": rep.loc[c, "recall"] for c in cfg.LABELS}})
                 print(f"D6 {kernel} class_weight={cw}: macro-F1={rows[-1]['macro_f1']:.4f}")
+            test = mcnemar(self.y_test, preds["balanced"], preds[None])  # a = balanced, b = None
+            tests.append({"kernel": kernel, **test})
+            print(f"D6 McNemar {kernel} balanced vs None: {test}")
         df = pd.DataFrame(rows)
         df.round(4).to_csv(self._path("d6_class_weight.csv"), index=False)
         plot_bar(df.pivot(index="kernel", columns="class_weight", values="macro_f1"),
                  "Dengesiz eğitim seti: class_weight etkisi (test Macro-F1)", "Macro-F1",
                  self._path("d6_class_weight.png"), fmt="%.3f")
+        pd.DataFrame(tests).to_csv(self._path("d6_mcnemar_class_weight.csv"), index=False)
         self.summary["d6_class_weight"] = df.to_dict(orient="records")
+        self.summary["d6_mcnemar"] = tests
         return df
 
     def save_demo_model(self) -> str:

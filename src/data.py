@@ -24,9 +24,10 @@ def download_data() -> None:
 
 def load_data() -> pd.DataFrame:
     download_data()
-    df = pd.read_parquet(DATA_FILE)
+    df = pd.read_parquet(DATA_FILE).dropna(subset=["text", "category"])
     if pd.api.types.is_integer_dtype(df["category"]):
         df["category"] = df["category"].map(dict(enumerate(LABELS)))
-    df = df.dropna(subset=["text", "category"])
-    assert set(df["category"]) <= set(LABELS), "Beklenmeyen kategori etiketi"
+    unknown = set(df["category"]) - set(LABELS)  # tanınmayan tamsayı etiket burada NaN olur
+    if unknown:
+        raise ValueError(f"Beklenmeyen kategori etiketi: {unknown}")
     return df[["text", "category"]].reset_index(drop=True)

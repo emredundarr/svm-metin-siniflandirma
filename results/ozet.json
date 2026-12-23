@@ -137,5 +137,19 @@
       "recall_teknoloji": 0.4523809523809524
     }
   ],
+  "d6_mcnemar": [
+    {
+      "kernel": "linear",
+      "yalniz_a_dogru": 40,
+      "yalniz_b_dogru": 6,
+      "p_degeri": 3.1028037028590916e-07
+    },
+    {
+      "kernel": "rbf",
+      "yalniz_a_dogru": 10,
+      "yalniz_b_dogru": 3,
+      "p_degeri": 0.09228515625
+    }
+  ],
   "demo_model": "linear"
 }

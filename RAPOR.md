@@ -7,6 +7,20 @@
 
 ---
 
+## Özet
+
+Bu çalışmada, 7 kategorili ve 4900 haberlik TTC4900 derlemi üzerinde Doğrusal (Linear) SVM ile RBF
+çekirdekli SVM karşılaştırılmıştır. Ön işleme, TF-IDF, özellik seçimi (MI/χ²) ve sınıflandırıcı tek bir
+Pipeline içinde kurulmuş, hiper-parametreler yalnızca eğitim setinde 5-Fold Grid Search ile seçilmiştir.
+Test setinde Macro-F1 Linear SVM için 0,9180, RBF SVM için 0,9171'dir; fark istatistiksel olarak anlamlı
+değildir (McNemar p = 0,85). Buna karşılık RBF SVM'in eğitimi 7,3 kat, tahmini 12,1 kat daha uzun
+sürmüştür. Yapay olarak dengesizleştirilen eğitim setinde `class_weight='balanced'` Linear SVM'in
+Macro-F1 değerini 0,8255'ten 0,8507'ye çıkarmış, RBF SVM'de ise anlamlı bir fark oluşturmamıştır. Bu
+görev için Linear SVM önerilmektedir.
+
+**Anahtar kelimeler:** metin sınıflandırma, destek vektör makineleri, RBF çekirdek, TF-IDF, özellik
+seçimi, Türkçe
+
 ## 1. Amaç
 
 Seyrek ve yüksek boyutlu TF-IDF uzayında Doğrusal (Linear) SVM ile RBF çekirdekli SVM şu açılardan
@@ -28,6 +42,16 @@ kalanında γ, RBF çekirdeğinin parametresini gösterir.)
 Her doküman d, TF-IDF ile M boyutlu bir vektöre (x ∈ ℝᴹ) dönüştürülür. Sınıflandırıcı bu vektör
 üzerinde çalışır. Bu projede N = 3430 eğitim dokümanı vardır ve M ≈ 44,9 bin terimdir.
 
+**TF-IDF.** t teriminin d dokümanındaki ağırlığı, terim frekansı tf(t,d) ve terimin geçtiği doküman
+sayısı df(t) ile hesaplanır:
+
+```
+w(t,d) = (1 + ln tf(t,d)) · ( ln( (1+N) / (1+df(t)) ) + 1 ),     tf(t,d) > 0
+```
+
+Ardından her doküman vektörü kendi uzunluğuna bölünür (`‖x‖ = 1`). Böylece uzun haberler yalnızca uzun
+oldukları için daha büyük değer almaz.
+
 **Maksimum marjin.** SVM, sınıfları `wᵀx + b = 0` hiperdüzlemiyle ayırır. Marjin genişliği `2/‖w‖`'dir.
 Yumuşak marjinli primal problem şöyledir:
 
@@ -40,6 +64,24 @@ genişler (eksik öğrenme riski).
 
 Uygulamada `SVC` bu standart (hinge) kaybı kullanır. `LinearSVC` ise varsayılan olarak karesel hinge
 kaybını (`C Σ ξᵢ²`) kullanır. Bu yüzden iki modelin C değerleri birebir aynı ölçekte değildir.
+
+**Dual problem ve destek vektörleri.** Standart hinge kayıplı primal problem, her eğitim dokümanına
+bir αᵢ katsayısı verilerek şöyle de yazılabilir:
+
+```
+max_α  Σ αᵢ − ½ Σᵢ Σⱼ αᵢ αⱼ yᵢ yⱼ K(xᵢ,xⱼ)     kısıtlar:  0 ≤ αᵢ ≤ C,  Σ αᵢyᵢ = 0
+f(x) = Σ αᵢ yᵢ K(xᵢ,x) + b                     karar:     işaret(f(x))
+```
+
+Dokümanlar burada yalnızca K(xᵢ,xⱼ) üzerinden yer alır. Bu sayede çekirdek değiştirilerek, yüksek boyutlu
+uzaya açıkça geçmeden doğrusal olmayan bir sınır öğrenilebilir (çekirdek hilesi). KKT koşullarına göre:
+
+- αᵢ = 0: doküman doğru taraftadır ve marjinin dışındadır; modeli etkilemez.
+- 0 < αᵢ < C: doküman tam marjin sınırındadır.
+- αᵢ = C: doküman marjinin içindedir ya da yanlış sınıflandırılmıştır.
+
+αᵢ > 0 olan dokümanlara **destek vektörü** denir. RBF modeli tahminde bunların hepsini kullanır. Linear
+çekirdekte ise `w = Σ αᵢyᵢxᵢ` tek bir vektörde toplanır; bu yüzden tahmin çok daha ucuzdur.
 
 **Çekirdekler.** Linear çekirdek `K(x,z) = xᵀz`, RBF çekirdek ise `K(x,z) = exp(−γ‖x−z‖²)` şeklindedir.
 TF-IDF vektörleri L2 normalize olduğundan `‖x−z‖² = 2 − 2xᵀz` eşitliği geçerlidir. Bu yüzden:
@@ -55,15 +97,15 @@ Bu ilişki Bölüm 5.1'deki ısı haritasını açıklamaktadır.
 **Çok sınıflı strateji.** `LinearSVC` (liblinear) One-vs-Rest kullanır, yani 7 ikili model eğitir.
 `SVC` (libsvm) ise One-vs-One kullanır: 7·6/2 = 21 ikili model eğitir ve oylama yapar.
 
-**Zaman karmaşıklığı.** n eğitim dokümanı, nnz sıfır olmayan değer sayısı, K sınıf sayısıdır.
+**Zaman karmaşıklığı.** n eğitim dokümanı, nnz sıfır olmayan değer sayısı, J sınıf sayısıdır.
 
 | | Eğitim | Tahmin (doküman başına) |
 |---|---|---|
-| LinearSVC (dual koordinat inişi) | Θ(K · T · nnz(X)); T: iterasyon sayısı | Θ(K · nnz(x)) |
+| LinearSVC (dual koordinat inişi) | Θ(J · T · nnz(X)); T: iterasyon sayısı | Θ(J · nnz(x)) |
 | SVC-RBF (SMO) | ampirik olarak Θ(n²)–Θ(n³) çekirdek hesabı, her biri Θ(nnz) | Θ(n_SV · nnz(x)) |
 
 RBF modelinin tahmin maliyeti destek vektörü sayısıyla (n_SV) doğru orantılı büyür.
-Linear modelde ise tahmin yalnızca K adet iç çarpımdır.
+Linear modelde ise tahmin yalnızca J adet iç çarpımdır.
 
 ## 3. Veri
 
@@ -82,7 +124,8 @@ Derlem dağıtıcı tarafından önceden küçük harfe çevrilmiş ve noktalama
 ekler ayrı kelime olarak bırakılmış (`mhp nin`), çok kelimeli özel isimler ise alt çizgiyle
 birleştirilmiştir (`koray_aydın`, `ak_parti`).
 
-![Kategori dağılımı](results/d0_kategori_dagilimi.png)
+![Kategori dağılımı](results/d0_kategori_dagilimi.png)  
+*Şekil 1. TTC4900 kategori dağılımı*
 
 ## 4. Yöntem
 
@@ -140,8 +183,18 @@ Model seçiminde Macro-F1 kullanılmıştır. Ayrıca sınıf bazında Precision
 raporlanmıştır. Her doküman tek bir sınıfa ait olduğundan **Micro-F1 değeri doğruluk (accuracy)
 ile aynıdır.**
 
+```
+P = TP / (TP + FP),   R = TP / (TP + FN),   F1 = 2PR / (P + R)
+Macro-F1 = (1/J) Σ F1(c)
+Micro-F1 = 2·ΣTP / (2·ΣTP + ΣFP + ΣFN)      (toplamlar bütün sınıflar üzerinden)
+```
+
+Macro-F1 her sınıfa eşit ağırlık verir. Bu yüzden az örnekli sınıflardaki başarısızlığı Micro-F1'den daha
+açık gösterir.
+
 İki modelin test seti farkının anlamlılığı McNemar kesin testi ile sınanmıştır. Bu test, iki modelden
-yalnızca birinin doğru bildiği dokümanları sayar.
+yalnızca birinin doğru bildiği dokümanları sayar. Bu sayılar b ve c ise ve iki model eşit başarılıysa
+b ~ Binom(b + c, ½) olur; p değeri bu dağılımdan iki yönlü hesaplanır.
 
 Süre `time.perf_counter` ile, bellek `tracemalloc` ile ayrı ayrı ve sırayla ölçülmüştür.
 Model boyutu da pickle edilmiş boyut olarak raporlanmıştır.
@@ -242,7 +295,7 @@ classDiagram
 | `src/experiments.py` | `SVMExperiment` sınıfı: D0–D6 deneyleri ve sonuçların `results/` klasörüne yazılması. |
 | `src/classifier.py` | `NewsClassifier` sınıfı: kayıtlı modeli yükleme, tahmin ve sınıf karar puanları. |
 | `app.py` | Streamlit demo ekranı; `NewsClassifier` kullanır, hataları kullanıcıya uyarı olarak gösterir. |
-| `tests/` | 9 birim testi: I/İ dönüşümü, RegEx temizliği, MI/χ² (kitap örneği), McNemar, `NewsClassifier`. |
+| `tests/` | 15 birim testi: I/İ dönüşümü, RegEx temizliği, MI/χ² (kitap örneği), McNemar, Pipeline (özellik seçimi, sızıntı), etiket doğrulaması, `NewsClassifier`. |
 
 **Tasarım kararları:**
 - Ön işleme Pipeline'ın içindedir. Hem test verisinin eğitime sızması önlenir hem de kaydedilen model
@@ -262,14 +315,25 @@ classDiagram
 |---|---|---|---|---|---|
 | CV Macro-F1 | 0,8819 | 0,8994 | **0,9091** | 0,9050 | 0,9010 |
 
-![Linear Grid Search](results/d1_grid_linear.png)
+![Linear Grid Search](results/d1_grid_linear.png)  
+*Şekil 2. Linear SVM Grid Search sonuçları*
 
 Linear SVM'de C = 1'den sonra başarım hafifçe düşmektedir. Bu, marjinin fazla daralmasıyla oluşan
 aşırı öğrenmeye işaret eder.
 
 **RBF SVM** (`results/d1_grid_rbf.csv`): En iyi kombinasyon **C = 100, γ = 0,01** ile CV Macro-F1 = 0,9052 (±0,0072).
+Bütün kombinasyonların CV Macro-F1 değerleri:
 
-![RBF ısı haritası](results/d1_grid_rbf.png)
+| C \ γ | 0,001 | 0,01 | 0,1 | 1 |
+|---|---|---|---|---|
+| 0,01 | 0,8311 | 0,8311 | 0,8313 | 0,8209 |
+| 0,1 | 0,8311 | 0,8311 | 0,8313 | 0,8209 |
+| 1 | 0,8311 | 0,8311 | 0,8856 | 0,9010 |
+| 10 | 0,8311 | 0,8893 | 0,9044 | 0,9025 |
+| 100 | 0,8889 | **0,9052** | 0,9041 | 0,9031 |
+
+![RBF ısı haritası](results/d1_grid_rbf.png)  
+*Şekil 3. RBF SVM Grid Search ısı haritası*
 
 **Yorum:**
 - Isı haritasında iyi sonuçlar bir köşegen boyunca dizilmiştir: (C=100, γ=0,01), (C=10, γ=0,1) ve (C=1, γ=1).
@@ -295,12 +359,13 @@ En iyi C ve γ sabit tutularak ölçülmüştür. Değerler CV Macro-F1'dir (`re
 | RBF + χ² | 0,7144 | 0,8544 | 0,8809 | 0,8975 | **0,9052** |
 | RBF + MI | 0,7308 | 0,8624 | 0,8850 | 0,9001 | **0,9052** |
 
-![F1 - K grafiği](results/d2_ozellik_secimi.png)
+![F1 - K grafiği](results/d2_ozellik_secimi.png)  
+*Şekil 4. Özellik sayısı K'ye göre Macro-F1 ve Micro-F1*
 
 **Yorum:**
 - Başarım K ile düzenli olarak artmış, en iyi sonuç her iki model için de tüm sözlükle alınmıştır.
   SVM, düzenlileştirme sayesinde gereksiz özelliklerden pek zarar görmez.
-- K = 5000 (özelliklerin yaklaşık %11'i) kullanıldığında kayıp yalnızca yaklaşık 0,005'tir.
+- K = 5000 (özelliklerin yaklaşık %11'i) kullanıldığında kayıp yalnızca 0,005–0,008'dir.
   Hızın ve model boyutunun önemli olduğu durumlarda bu iyi bir ödünleşimdir.
 - Küçük K değerlerinde RBF daha fazla zarar görmüştür (K=100'de 0,71–0,73, Linear'da 0,78).
   MI bu bölgede RBF için χ²'den biraz daha iyidir.
@@ -336,6 +401,17 @@ başarımları **pratikte aynıdır**. En zor sınıf iki model için de ekonomi
 |---|---|
 | ![](results/d3_karisiklik_linear.png) | ![](results/d3_karisiklik_rbf.png) |
 
+*Şekil 5. Test setinde karışıklık matrisleri*
+
+**Hata analizi.** Karışıklık matrislerinde satırlar gerçek, sütunlar tahmin edilen sınıftır:
+- Linear SVM ekonomi haberlerinin 37'sini yanlış sınıflandırmıştır. Bunların 11'i dünya, 10'u teknoloji,
+  8'i siyaset olarak etiketlenmiştir. RBF'de de sıralama aynıdır (10, 9, 8).
+- Karışıklık iki yönlüdür: teknoloji haberlerinin en sık karıştığı sınıf ekonomidir (Linear 9, RBF 11),
+  siyaset haberlerininki ise dünyadır (Linear 9, RBF 11).
+- Olası neden konuların gerçekten örtüşmesidir. Örneğin bir teknoloji şirketinin satış haberi hem
+  ekonomi hem teknoloji terimleri içerir. Spor haberlerinin kendine özgü sözlüğü ise bu sınıfı en kolay
+  sınıf yapmaktadır.
+
 ### 5.4 Süre ve bellek (D4)
 
 Ölçümler tam eğitim seti (3430 doküman) ve test seti (1470 doküman) üzerinde sırayla yapılmıştır
@@ -367,17 +443,28 @@ başarımları **pratikte aynıdır**. En zor sınıf iki model için de ekonomi
   14,5× (test) çıkmıştı. Kesin oran değişse de RBF'nin bir büyüklük mertebesi yavaş olduğu sonucu
   iki ölçümde de aynıdır.
 
-![Süreler](results/d4_sure.png)
+![Süreler](results/d4_sure.png)  
+*Şekil 6. Eğitim ve test süreleri*
 
 ### 5.5 Linear SVM ağırlıkları: sınıf başına Top-15 terim (D5)
 
-![Top-15](results/d5_top15.png)
+![Top-15](results/d5_top15.png)  
+*Şekil 7. Linear SVM'de sınıf başına en yüksek ağırlıklı 15 terim*
 
-Her sınıf için w katsayısı en pozitif olan 15 terim (kök) `results/d5_top15.csv` dosyasındadır.
-Terimlerin çoğu konuyla doğrudan ilgilidir:
-- spor: `maç, kulüp, taraftar, futbolcu, transfer`
-- sağlık: `hastalık, hasta, ilaç, kanser, ameliyat`
-- siyaset: `chp, ak_parti, milletvekil, tbmm`
+Her sınıf için w katsayısı en pozitif olan 15 terim (kök), büyükten küçüğe sıralı
+(katsayılar: `results/d5_top15.csv`):
+
+| Sınıf | En ayırt edici 15 terim |
+|---|---|
+| siyaset | `chp`, `ak_parti`, `kılıçdaroğlu`, `başbakan_erdoğan`, `milletvekil`, `erdoğa`, `başbakan_recep_tayyip_erdoğan`, `mhp`, `bdp`, `tbmm`, `anka`, `meclis`, `arınç`, `chp_genel_başkanı_kemal_kılıçdaroğlu`, `terör` |
+| dunya | `ciha`, `aa`, `asker`, `israil`, `eyalet`, `bm`, `nın`, `bildiril`, `mısır`, `lider`, `bölge`, `suri`, `başkent`, `devlet_başkanı`, `dışiş` |
+| ekonomi | `yüz`, `kredi`, `banka`, `yönetim_kurulu`, `vergi`, `euro`, `lira`, `fiyat`, `yatır`, `milyar`, `enerji`, `sektör`, `marka`, `ticar`, `üret` |
+| kultur | `film`, `eser`, `kitap`, `sanat`, `müzik`, `yazar`, `konser`, `sahne`, `festival`, `sinema`, `sanatçı`, `sergi`, `yönetme`, `filmi`, `tiyatro` |
+| saglik | `hastalık`, `hasta`, `sağlık`, `dr`, `ilaç`, `kanser`, `araştırma`, `ameliyat`, `tedav`, `bebek`, `uzma`, `sağlık_bakanlığı`, `cerrah`, `hekim`, `reçe` |
+| spor | `maç`, `kulüp`, `tak`, `yarış`, `spor`, `futbolcu`, `taraftar`, `federasyo`, `sporcu`, `şampiyo`, `transfer`, `antrenör`, `saray`, `turnuva`, `karşılaşma` |
+| teknoloji | `internet`, `google`, `kullanıç`, `bilgisayar`, `kullanıcı`, `facebook`, `apple`, `nas`, `ipho`, `microsoft`, `oy`, `telefo`, `teknoloj`, `uzay`, `adam` |
+
+Terimlerin çoğu konuyla doğrudan ilgilidir.
 
 Dikkat çeken bulgular:
 - **Kaynak izi:** "dünya" sınıfının en güçlü iki terimi `ciha` ve `aa`'dır. Bunlar büyük olasılıkla
@@ -412,13 +499,17 @@ Sonuçlar test setinde ölçülmüştür (`results/d6_class_weight.csv`):
 | RBF | None | 0,8055 | 0,8102 | 0,7048 | 0,4333 |
 | RBF | balanced | 0,8107 | 0,8150 | 0,7095 | 0,4524 |
 
-![class_weight](results/d6_class_weight.png)
+![class_weight](results/d6_class_weight.png)  
+*Şekil 8. Dengesiz eğitim setinde class_weight etkisi*
 
 **Yorum:**
-- `balanced` ayarı her sınıfın C cezasını `n / (K · n_c)` katsayısıyla çarpar, yani az örnekli
+- `balanced` ayarı her sınıfın C cezasını `n / (J · n_c)` katsayısıyla çarpar, yani az örnekli
   sınıfların hatalarını daha ağır cezalandırır.
 - Linear SVM'de Macro-F1 +0,025 artmıştır. En büyük kazanç en az örnekli iki sınıfın recall
   değerindedir: teknoloji +0,09, spor +0,06.
+- McNemar testine göre (`results/d6_mcnemar_class_weight.csv`) Linear SVM'de 40 dokümanı yalnızca
+  `balanced`, 6 dokümanı yalnızca `None` modeli doğru bilmiştir; fark anlamlıdır (p ≈ 3·10⁻⁷). RBF'de bu
+  sayılar 10 ve 3'tür; fark anlamlı değildir (p = 0,09).
 - RBF SVM'de kazanç küçüktür (+0,005). Olası bir açıklama, RBF için seçilen C=100 değerinin zaten
   çok yüksek olmasıdır: hatalar ağır cezalandırıldığı için sınıf ağırlıklarının göreli etkisi azalır.
 - Dengesizlik iki model için de başarımı düşürmüştür (dengeli veride yaklaşık 0,918'e karşı 0,81–0,85).
@@ -427,6 +518,18 @@ Sonuçlar test setinde ölçülmüştür (`results/d6_class_weight.csv`):
   kaynaklandığı bu deneyle ayrılamaz. `None` ile `balanced` karşılaştırması bundan etkilenmez, çünkü
   ikisi de aynı eğitim setini kullanır.
 - Bu deney tek bir bölme ve tek bir seed ile yapılmıştır, yani varyans tahmini yoktur.
+
+### 5.7 Demo ekranı
+
+`streamlit run app.py` ile açılan ekrana bir haber metni yapıştırılır. Ekran, tahmin edilen kategoriyi ve
+bütün sınıfların karar puanlarını grafik olarak gösterir. İstenirse modelin gördüğü ön işlenmiş metin de
+açılabilir. Metin boşsa ya da model henüz eğitilmemişse kullanıcıya ne yapması gerektiği yazılır.
+
+![Demo ekranı](docs/demo_ekrani.png)  
+*Şekil 9. Demo ekranı: örnek bir haberin sınıflandırılması*
+
+Karar puanı, metnin ilgili sınıfın hiperdüzlemine göre konumudur (`wᵀx + b`); olasılık değildir. Pozitif
+puan metnin o sınıfa ait tarafta kaldığını gösterir ve en yüksek puanlı sınıf seçilir.
 
 ## 6. Tartışma ve model seçimi
 
@@ -438,7 +541,8 @@ Sonuçlar test setinde ölçülmüştür (`results/d6_class_weight.csv`):
   bölgesinde doğrusala yakın davrandığını düşündürmektedir.
 - **Maliyet:** Linear SVM yaklaşık 7–10 kat hızlı eğitilir, 12–15 kat hızlı tahmin yapar ve daha küçüktür.
   Ayrıca w katsayıları yorumlanabilir (Bölüm 5.5); RBF modelinde böyle doğrudan bir yorum yoktur.
-- **Dengesiz veri:** `class_weight='balanced'` Linear SVM'de belirgin, RBF'de sınırlı fayda sağlamıştır.
+- **Dengesiz veri:** `class_weight='balanced'` Linear SVM'de anlamlı bir iyileşme sağlamıştır
+  (p ≈ 3·10⁻⁷). RBF'deki küçük artış istatistiksel olarak anlamlı değildir (p = 0,09).
 - **Sonuç:** Bu görev için **Linear SVM** önerilir. Demo ekranı da CV skoruna göre seçilen Linear
   SVM modelini kullanmaktadır.
 
@@ -455,7 +559,8 @@ Sonuçlar test setinde ölçülmüştür (`results/d6_class_weight.csv`):
 
 - Bütün rastgelelik `SEED = 42` (`src/config.py`) ile sabittir: bölme, CV katları, LinearSVC ve
   dengesizlik örneklemesi. Aynı kod, temiz bir klonda yeniden çalıştırıldığında tüm F1 değerleri
-  aynen elde edilmiştir; yalnızca süre ölçümleri değişir.
+  aynen elde edilmiştir; yalnızca süre ölçümleri değişir. Python 3.12.10 ile yapılan temiz kurulumda da
+  F1 değerleri aynıdır (süre oranları: eğitim 9,9×, test 11,6×).
 - Komutlar: `python main.py` (tüm deneyler, bu makinede yaklaşık 10 dakika), `python -m pytest`,
   `streamlit run app.py`.
 - Ortam: Windows 11, AMD64 işlemci (8 mantıksal çekirdek), Python 3.15.2, scikit-learn 1.10.0,

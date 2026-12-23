@@ -71,11 +71,13 @@ Yapıştırılan bir metnin kategorisini gösteren bir demo ekranı da vardır.
    Beklenen çıktı: `http://localhost:8501` adresinde açılan sayfa. Bir haber metni yapıştırıp
    **Sınıflandır** düğmesine basınca kategori ve sınıf puanları görünür.
 
+   ![Demo ekranı](docs/demo_ekrani.png)
+
 3. İsteğe bağlı, birim testleri:
    ```bash
    python -m pytest
    ```
-   Beklenen çıktı: `9 passed`
+   Beklenen çıktı: `15 passed`
 
 ## Proje Yapısı
 
@@ -98,6 +100,7 @@ svm-metin-siniflandirma/
 │   ├── experiments.py        # SVMExperiment: D0-D6 deneyleri
 │   └── classifier.py         # NewsClassifier: kayıtlı modelle tahmin
 ├── tests/                    # birim testleri
+├── docs/                     # demo ekran görüntüsü
 ├── results/                  # deney tabloları ve grafikleri
 └── data/                     # main.py tarafından oluşturulur (depoda yok)
 ```
